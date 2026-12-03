@@ -1,7 +1,9 @@
 import { looksLikeMap } from "./arrows-map.js";
 import { convert } from "./convert.js";
 import { createMonacoEditor } from "./editor.js";
-import { defaultInput, defaultOutput, inputs, resolveConversion, targetFor } from "./formats.js";
+import {
+    defaultInput, defaultOutput, hexOutputFor, inputs, looksLikeHex, resolveConversion, targetFor
+} from "./formats.js";
 import { createPlainEditor } from "./plain-editor.js";
 import { cp1251chars, cp1251map, stripBom } from "./text.js";
 
@@ -31,11 +33,22 @@ document.addEventListener("DOMContentLoaded", async () => {
     for (const [key, { label }] of Object.entries(inputs))
         inputSelect.add(new Option(label, key));
 
+    let shownInput; // the input the list of outputs stands for
+
     function fillOutputs(input, wanted) {
+        shownInput = input;
         outputSelect.replaceChildren();
         for (const [key, { label }] of Object.entries(inputs[input].outputs))
             outputSelect.add(new Option(label, key));
         outputSelect.value = wanted in inputs[input].outputs ? wanted : defaultOutput(input);
+    }
+
+    // A new input keeps the output of the same name, otherwise the default one stands in. The
+    // HEX input instead keeps the computer chosen: its outputs are named after those of the v2
+    // assembly, and the diskette of the v1 one would turn into another computer's
+    function switchInput(input) {
+        const output = outputSelect.value;
+        fillOutputs(input, input === "hex" && shownInput !== "hex" ? hexOutputFor(shownInput, output) : output);
     }
 
     const conversion = resolveConversion(params);
@@ -45,13 +58,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     editorMode.value = storedMode();
     themeSelect.value = storedTheme();
 
-    // A map is one long line of base64 with nothing to highlight and nothing to number: it gets
-    // a bare field that wraps, whichever editor is chosen for code, and the choice hides meanwhile
+    // A map is one long line of base64 with nothing to highlight and nothing to number, and so
+    // are the bytes of a HEX text: they get a bare field that wraps, whichever editor is chosen
+    // for code, and the choice hides meanwhile
     const editorModeGroup = editorMode.closest(".toolbar-group");
-    const isMap = () => inputs[inputSelect.value].kind === "map";
+    const isBare = () => inputs[inputSelect.value].kind !== "asm";
 
     function showEditorChoice() {
-        editorModeGroup.hidden = isMap();
+        editorModeGroup.hidden = isBare();
     }
 
     showEditorChoice();
@@ -59,7 +73,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     // Whichever editor is running, the page talks to it through the same handful of methods
     async function createEditor(mode, value) {
         const theme = document.documentElement.dataset.theme;
-        if (isMap())
+        if (isBare())
             return createPlainEditor(source, value, { bare: true });
         if (mode === "monaco")
             try {
@@ -73,12 +87,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     let editor = await createEditor(editorMode.value, initialSource);
-    let editorIsMap = isMap();
+    let editorIsBare = isBare();
     editor.onChange(update);
 
     // What is pasted into the empty editor tells the page something it acts on silently: a map
-    // pasted into a code input turns the page to the map input, and a whole program that does not
-    // fit the memory of the output chosen gets the diskette of the same computer with a larger one
+    // pasted into another input turns the page to the map input, bytes starting with 0x turn it to
+    // the HEX input, and a whole program that does not fit the memory of the output chosen gets
+    // the diskette of the same computer with a larger one
     let pastedIntoEmpty = false;
 
     function notePaste({ wasEmpty }) {
@@ -101,12 +116,17 @@ document.addEventListener("DOMContentLoaded", async () => {
         let output = outputSelect.value;
         const pasted = pastedIntoEmpty;
         pastedIntoEmpty = false;
-        if (pasted && !isMap() && looksLikeMap(source)) {
-            inputSelect.value = input = "map";
-            fillOutputs(input, output);
+        const guess = !pasted ? null
+            : inputs[input].kind !== "map" && looksLikeMap(source) ? "map"
+            : inputs[input].kind !== "hex" && looksLikeHex(source) ? "hex"
+            : null;
+        if (guess) {
+            inputSelect.value = input = guess;
+            switchInput(input);
             output = outputSelect.value;
             showEditorChoice();
-            await replaceEditor();
+            if (isBare() !== editorIsBare)
+                await replaceEditor();
             if (serial !== conversionSerial)
                 return;
         }
@@ -188,18 +208,18 @@ document.addEventListener("DOMContentLoaded", async () => {
         const position = editor.getPosition();
         editor.dispose();
         editor = await createEditor(editorMode.value, value);
-        editorIsMap = isMap();
+        editorIsBare = isBare();
         editor.onChange(update);
         editor.onPaste(notePaste);
         return position;
     }
 
-    // A new input means a new dialect and a new list of outputs; an output of the same name
-    // stays chosen, otherwise the first one does. Code and a map live in different editors
+    // A new input means a new dialect and a new list of outputs. Code lives in another editor
+    // than a map or bytes do
     inputSelect.addEventListener("change", async () => {
-        fillOutputs(inputSelect.value, outputSelect.value);
+        switchInput(inputSelect.value);
         showEditorChoice();
-        if (isMap() !== editorIsMap)
+        if (isBare() !== editorIsBare)
             await replaceEditor();
         else
             editor.setConversion(inputSelect.value, outputSelect.value);

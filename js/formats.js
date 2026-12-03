@@ -7,9 +7,10 @@ import { targets } from "./targets.js";
 // What the left pane may hold, and what the right pane may show for it. An assembly input is
 // a language (its reference tables and instruction docs make the dialect); each of its outputs
 // names the target computer that does the work: the compiler with its memory model, the port docs of
-// its devices and the diskette format of its memory. The map input takes a map saved in the
-// Steam version, and its outputs differ in whether what the browser version cannot
-// keep stops the conversion
+// its devices and the diskette format of its memory. The HEX input takes the bytes of a program
+// compiled elsewhere: they name no computer, so the output picks one among all of them. The map
+// input takes a map saved in the Steam version, and its outputs differ in whether what the
+// browser version cannot keep stops the conversion
 export const inputs = {
     "asm-v1": {
         label: "Assembly · Chubrik v1",
@@ -17,7 +18,7 @@ export const inputs = {
         reference: v1Reference,
         docs: v1Docs,
         outputs: {
-            "diskette": { label: "Diskette · Chubrik 256 B", target: "v1-chubrik-256b", render: "diskette" },
+            "diskette": { label: "Diskette · Chubrik v1 · 256 B", target: "v1-chubrik-256b", render: "diskette" },
             "hex": { label: "HEX", target: "v1-chubrik-256b", render: "hex" }
         }
     },
@@ -29,14 +30,27 @@ export const inputs = {
         outputs: {
             // largerMemory: the diskette of the same computer with a bigger memory, for a program
             // that does not fit this one
-            "diskette": { label: "Diskette · Chubrik 1 KB", target: "v2-chubrik-1kb", render: "diskette", largerMemory: "32k" },
-            "32k": { label: "Diskette · Chubrik 32 KB", target: "v2-chubrik-32kb", render: "diskette" },
-            "acidnnk": { label: "Diskette · Acidnnk 1 KB", target: "v2-acidnnk-1kb", render: "diskette", largerMemory: "acidnnk-32k" },
-            "acidnnk-32k": { label: "Diskette · Acidnnk 32 KB", target: "v2-acidnnk-32kb", render: "diskette" },
-            "moseev": { label: "Diskette · Moseev 1 KB", target: "v2-moseev-1kb", render: "diskette" },
+            "diskette": { label: "Diskette · Chubrik v2 · 1 KB", target: "v2-chubrik-1kb", render: "diskette", largerMemory: "32k" },
+            "32k": { label: "Diskette · Chubrik v2 · 32 KB", target: "v2-chubrik-32kb", render: "diskette" },
+            "acidnnk": { label: "Diskette · Acidnnk · 1 KB", target: "v2-acidnnk-1kb", render: "diskette", largerMemory: "acidnnk-32k" },
+            "acidnnk-32k": { label: "Diskette · Acidnnk · 32 KB", target: "v2-acidnnk-32kb", render: "diskette" },
+            "moseev": { label: "Diskette · Moseev · 1 KB", target: "v2-moseev-1kb", render: "diskette" },
             // The bytes belong to the architecture and are the same for every computer the program
             // fits in; the widest memory keeps the limit out of the way
             "hex": { label: "HEX", target: "v2-chubrik-32kb", render: "hex" }
+        }
+    },
+    "hex": {
+        label: "HEX",
+        kind: "hex",
+        defaultOutput: "diskette", // the same as for the assembly of the v2 computer
+        outputs: {
+            "v1": { label: "Diskette · Chubrik v1 · 256 B", target: "v1-chubrik-256b" },
+            "diskette": { label: "Diskette · Chubrik v2 · 1 KB", target: "v2-chubrik-1kb", largerMemory: "32k" },
+            "32k": { label: "Diskette · Chubrik v2 · 32 KB", target: "v2-chubrik-32kb" },
+            "acidnnk": { label: "Diskette · Acidnnk · 1 KB", target: "v2-acidnnk-1kb", largerMemory: "acidnnk-32k" },
+            "acidnnk-32k": { label: "Diskette · Acidnnk · 32 KB", target: "v2-acidnnk-32kb" },
+            "moseev": { label: "Diskette · Moseev · 1 KB", target: "v2-moseev-1kb" }
         }
     },
     "map": {
@@ -51,9 +65,9 @@ export const inputs = {
 
 export const defaultInput = "asm-v2";
 
-// The first output of an input is the one a bare link means
+// The output a bare link means: the first one of the input, unless the input names another
 export function defaultOutput(input) {
-    return Object.keys(inputs[input].outputs)[0];
+    return inputs[input].defaultOutput ?? Object.keys(inputs[input].outputs)[0];
 }
 
 export function targetFor(input, output) {
@@ -61,7 +75,8 @@ export function targetFor(input, output) {
 }
 
 // The input names the dialect, the computer of the output compiles it and names the devices.
-// A map has no dialect: the page gives it a bare field instead of the code editor
+// A map and a HEX text have no dialect: the page gives them a bare field instead of the code
+// editor
 export function dialectFor(input, output) {
     const { kind, reference, docs } = inputs[input];
     if (kind !== "asm")
@@ -72,6 +87,23 @@ export function dialectFor(input, output) {
         reference,
         docs: { instructionDocs: docs.instructionDocs, dbDoc: docs.dbDoc, portDocs: target.portDocs }
     };
+}
+
+// Whether a text is bytes, by its opening alone: it starts with a byte or a run of whole bytes
+// in the 0x notation, which is how the HEX output writes them and how no program and no map
+// can start
+export function looksLikeHex(text) {
+    return /^\s*0x(?:[0-9a-f]{1,2}|(?:[0-9a-f]{2})+)(?![0-9a-z_])/i.test(text);
+}
+
+// The HEX output for bytes that turned up in another input: the diskette of the computer chosen
+// there. A HEX output there names no diskette, so the first diskette of that input stands in
+export function hexOutputFor(input, output) {
+    const outputs = Object.values(inputs[input].outputs);
+    const chosen = inputs[input].outputs[output];
+    const { target } = chosen.render === "hex" ? outputs.find(({ render }) => render === "diskette") : chosen;
+    const hexOutputs = inputs["hex"].outputs;
+    return Object.keys(hexOutputs).find(key => hexOutputs[key].target === target) ?? defaultOutput("hex");
 }
 
 // The input and output a link asks for (its in= and out= parameters), with the defaults filling
