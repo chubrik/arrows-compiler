@@ -85,7 +85,7 @@ export function dialectFor(input, output) {
     return {
         Compiler: target.Compiler,
         reference,
-        docs: { instructionDocs: docs.instructionDocs, dbDoc: docs.dbDoc, portDocs: target.portDocs }
+        docs: { instructionDocs: docs.instructionDocs, dbDoc: docs.dbDoc, bankDoc: docs.bankDoc, portDocs: target.portDocs }
     };
 }
 

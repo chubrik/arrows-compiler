@@ -471,6 +471,11 @@ function applyTokenizer(monaco) {
                 [/;.*/, "comment"],
                 [/^([ \t]*)([a-zA-Z_]\w*)(?=[ \t]*:)/, ["white", "label"]],
                 [/^([ \t]*)([a-zA-Z_]\w*)(?=[ \t]+(?:db|equ)\b)/, ["white", "label"]],
+                // The name a ".bank" defines takes the colour of the other definitions
+                ...(dialect.Compiler.banking ? [
+                    [/(\.bank)([ \t]+)([a-zA-Z_]\w*)/, ["directive", "white", "label"]],
+                    [/\.bank(?!\w)/, "directive"]
+                ] : []),
                 [/[a-zA-Z_]\w*/, {
                     cases: {
                         "@instructions": "keyword",
@@ -551,6 +556,16 @@ function registerCompletion(monaco) {
             const instructionItems = () => dialect.instructions.map(name =>
                 item(name, monaco.languages.CompletionItemKind.Keyword, "instruction", name));
 
+            // A dot starts a directive, and only at the start of a line; the name after ".bank"
+            // is a new one, nothing to suggest
+            if (beforeWord.endsWith("."))
+                return {
+                    suggestions: dialect.Compiler.banking && /^\s*\.$/.test(beforeWord)
+                        ? [item("bank", monaco.languages.CompletionItemKind.Keyword, "directive", "bank")] : []
+                };
+            if (/^\s*\.bank\s+$/.test(beforeWord))
+                return { suggestions: [] };
+
             // Start of a statement: a line start or right after a "label:"
             if (/^\s*$/.test(beforeWord) || /^\s*[a-zA-Z_]\w*\s*:\s*$/.test(beforeWord))
                 return { suggestions: instructionItems() };
@@ -571,7 +586,8 @@ function registerCompletion(monaco) {
             for (const [name, info] of collectNames(monaco, model))
                 suggestions.push(item(name, info.kind, info.detail, "1" + name));
             return { suggestions };
-        }
+        },
+        triggerCharacters: ["."]
     });
 }
 
@@ -637,6 +653,8 @@ function registerHover(monaco) {
                 return markdown(dialect.docs.dbDoc);
             if (name === "equ")
                 return markdown("**equ** — define a named constant");
+            if (isDirective(model, position.lineNumber, word))
+                return name === "bank" && dialect.docs.bankDoc ? markdown(dialect.docs.bankDoc) : null;
 
             const numberValue = parseNumberLiteral(name);
             if (numberValue != null)
@@ -647,6 +665,9 @@ function registerHover(monaco) {
             if (!info)
                 return null;
             const value = compiled(model).names[name];
+            // A bank number is no address, so no port to describe either
+            if (info.detail === "bank")
+                return markdown(`**${name}** — memory bank` + (value != null ? ` ${value}` : ""));
             const kind = info.detail === "label" ? "label" : info.detail === "db" ? "db data" : "constant";
             const meaning = info.detail === "label" || info.detail === "db" ? "address" : "value";
             return markdown(`**${name}** — ${kind}`
@@ -755,9 +776,15 @@ function nameAt(model, position) {
         return null;
 
     const word = model.getWordAtPosition(position);
-    if (!word || dialect.reservedNames.has(word.word) || /^\d/.test(word.word))
+    if (!word || dialect.reservedNames.has(word.word) || /^\d/.test(word.word)
+        || isDirective(model, position.lineNumber, word))
         return null;
     return word;
+}
+
+// The word of a directive such as ".bank": not a name, even where a label is called "bank" too
+function isDirective(model, lineNumber, word) {
+    return word.startColumn > 1 && model.getLineContent(lineNumber)[word.startColumn - 2] === ".";
 }
 
 // Blank out string literals and comments, preserving the column positions
@@ -769,7 +796,7 @@ function cleanLine(line) {
 
 function findOccurrences(monaco, model, name) {
     const ranges = [];
-    const pattern = new RegExp(`(?<!\\w)${name}(?!\\w)`, "g");
+    const pattern = new RegExp(`(?<![\\w.])${name}(?!\\w)`, "g"); // ".bank" is no use of a "bank" label
     for (let i = 1; i <= model.getLineCount(); ++i) {
         const line = cleanLine(model.getLineContent(i));
         let match;
@@ -792,10 +819,13 @@ function collectNames(monaco, model) {
     const names = new Map();
     for (let i = 1; i <= model.getLineCount(); ++i) {
         const line = model.getLineContent(i);
-        const add = (name, kind, detail) =>
-            names.set(name, { kind, detail, lineNumber: i, column: line.search(/\S/) + 1 });
+        const add = (name, kind, detail, column = line.search(/\S/) + 1) =>
+            names.set(name, { kind, detail, lineNumber: i, column });
         let match;
-        if ((match = line.match(/^\s*([a-zA-Z_]\w*)\s*:/)) && !dialect.reservedNames.has(match[1]))
+        if (dialect.Compiler.banking && (match = line.match(/^(\s*\.bank\s+)([a-zA-Z_]\w*)/))
+            && !dialect.reservedNames.has(match[2]))
+            add(match[2], monaco.languages.CompletionItemKind.Constant, "bank", match[1].length + 1);
+        else if ((match = line.match(/^\s*([a-zA-Z_]\w*)\s*:/)) && !dialect.reservedNames.has(match[1]))
             add(match[1], monaco.languages.CompletionItemKind.Function, "label");
         else if ((match = line.match(/^\s*([a-zA-Z_]\w*)\s+db\b/)) && !dialect.reservedNames.has(match[1]))
             add(match[1], monaco.languages.CompletionItemKind.Variable, "db");

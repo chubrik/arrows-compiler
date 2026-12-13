@@ -96,3 +96,6 @@ export const instructionDocs = {
 };
 
 export const dbDoc = "**db** — define bytes: numbers, chars, strings, expressions";
+
+export const bankDoc = "**.bank** *NAME* — start the next memory bank: pads the code with zeros " +
+    "up to the bank start and defines *NAME* as the bank number";

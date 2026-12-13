@@ -31,8 +31,12 @@ const digit = /^[0-9]$/;
 const letter = /^[a-z]$/i;
 
 export function createCompiler({
-    Args, commands, instructions, registers, keywords, reserved, memorySize, byteAddress, trackLineOffsets
+    Args, commands, instructions, registers, keywords, reserved, memorySize, byteAddress,
+    trackLineOffsets, banking = false
 }) {
+    // The common part takes the first 128 bytes, then every bank takes 128 bytes more
+    const bankSize = 128;
+    const maxBank = memorySize / bankSize - 1;
 
     class Tokenizer {
         line = 0;
@@ -244,6 +248,7 @@ export function createCompiler({
         names = {};
         statementAddress = 0;
         lineOffsets = []; // [line, byteOffset] of every statement, in order
+        instructionSpans = []; // { position, start, end } of every instruction, for the bank check
 
         constructor(source) {
             this.tokenizer = new Tokenizer(source);
@@ -433,6 +438,7 @@ export function createCompiler({
                     }
 
                     this.bytes.push(opcode);
+                    this.instructionSpans.push({ position, start: this.statementAddress });
 
                     const argc = args.length;
                     for (let i = 0; i < argc; ++i) {
@@ -446,7 +452,10 @@ export function createCompiler({
                                 arg.resolveCallback = (value) => this.bytes[offset] = value & 0xFF;
                             }
                     }
-                } else if (token.type === Token.NAME || token.type === Token.RESERVED) {
+                    this.instructionSpans.at(-1).end = this.bytes.length;
+                } else if (token.type === Token.CHAR && token.value === ".")
+                    this.parseDirective(token, names);
+                else if (token.type === Token.NAME || token.type === Token.RESERVED) {
                     this.checkReserved(token);
                     const name = token.value;
                     const { position } = token;
@@ -491,12 +500,69 @@ export function createCompiler({
             for (const { name, position } of this.refs)
                 this.errors.push(new AsmError(position, `unresolved '${name}'`));
 
+            // An instruction running from one bank into the next one has its operand read from
+            // another bank, whichever is connected. From the common part into bank 1 at 0x80 it is
+            // left alone: code may well run there while bank 1 is connected. Data may run across,
+            // it is read by address
+            if (banking)
+                for (const { position, start, end } of this.instructionSpans)
+                    if (start >= bankSize && Math.floor(start / bankSize) !== Math.floor((end - 1) / bankSize))
+                        this.errors.push(new AsmError(position, "instruction crosses a bank boundary"));
+
             if (this.bytes.length > memorySize)
                 this.errors.push(new AsmError([0, 0], "memory overflow"));
+        }
+
+        // ".bank NAME" pads the code with zeros (nop) up to the start of the next bank, unless it
+        // is already there, and gives NAME the number of that bank; in the common part it is bank 1
+        parseDirective(dot, names) {
+            const directive = this.tokenizer.lookahead();
+            if (directive.type !== Token.NAME || directive.value !== "bank"
+                || directive.position[0] !== dot.position[0] || directive.position[1] !== dot.position[1] + 1) {
+                this.errors.push(new AsmError(dot.position, `unexpected ${dot}`));
+                return;
+            }
+            this.tokenizer.next();
+
+            const token = this.tokenizer.lookahead(false);
+            if (token.type !== Token.NAME && token.type !== Token.RESERVED) {
+                this.errors.push(new AsmError(token.type === Token.EOF || token.value === "\n" ? dot.position : token.position,
+                    "'.bank' expects a bank name"));
+                return;
+            }
+            this.tokenizer.next();
+            this.checkReserved(token);
+            const name = token.value;
+
+            if (!banking) {
+                this.errors.push(new AsmError(dot.position, "'.bank' needs a computer with memory banks"));
+                return;
+            }
+
+            const start = Math.max(bankSize, Math.ceil(this.bytes.length / bankSize) * bankSize);
+            const bank = start / bankSize;
+            if (bank > maxBank)
+                this.errors.push(new AsmError(token.position, `bank ${bank} is out of range 1..${maxBank}`));
+            else
+                while (this.bytes.length < start)
+                    this.bytes.push(0x00);
+
+            // The directive opens the bank: the editor draws the boundary above it, the padding
+            // stays with the statement before
+            this.statementAddress = this.bytes.length;
+            if (trackLineOffsets)
+                this.lineOffsets.push([dot.position[0], this.statementAddress]);
+
+            this.resolveReference(name, bank);
+            if (name in names)
+                this.errors.push(new AsmError(token.position, `label '${name}' is already defined`));
+            else
+                names[name] = true;
         }
     }
 
     Compiler.memorySize = memorySize;
+    Compiler.banking = banking;
 
     return Compiler;
 }
