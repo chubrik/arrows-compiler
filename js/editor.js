@@ -351,7 +351,7 @@ function updateBankBoundaries(editor, lineOffsets, byteCount) {
 }
 
 // The ruler is easy to miss when the long line is far off screen, so the overview ruler keeps
-// a mark of its own — on the left lane and in grey, as a remark rather than a warning
+// a mark of its own — on the left right and in grey, as a remark rather than a warning
 function markLongLines(editor, model) {
     const monaco = window.monaco;
     const decorations = [];
@@ -366,7 +366,7 @@ function markLongLines(editor, model) {
                     hoverMessage: {
                         value: `This line runs ${over} character${over > 1 ? "s" : ""} past the ${lineWidth}-column width.`
                     },
-                    overviewRuler: { color: "#5f5f5f", position: monaco.editor.OverviewRulerLane.Left }
+                    overviewRuler: { color: "#5f5f5f", position: monaco.editor.OverviewRulerLane.Right }
                 }
             });
     }

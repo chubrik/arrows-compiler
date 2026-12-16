@@ -9,6 +9,11 @@ import { cp1251chars, cp1251map, stripBom } from "./text.js";
 
 const modeKey = "editor-mode";
 const themeKey = "theme";
+const sourceKey = "source";
+
+// A link is for sharing examples of a sane size. A longer code stays out of it, and the tab keeps
+// the text for itself, so that a reload does not lose it
+const maxCodeLength = 65536;
 
 // The theme is resolved and applied here, while the module runs: waiting for DOMContentLoaded
 // would let the page flash the dark ground state at someone who asked for the light one
@@ -24,7 +29,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     const themeSelect = document.getElementById("theme");
 
     const params = new URLSearchParams(location.hash.substring(1));
-    const initialSource = stripBom(decodeFromUrl(params.get("code") || ""));
+    const initialSource = params.has("code")
+        ? stripBom(decodeFromUrl(params.get("code")))
+        : storedSource(location.hash.substring(1));
 
     // The lists come from the registry, the outputs depend on the input. The markup carries the
     // same lists for the default input, so the toolbar has its final width before the script
@@ -167,12 +174,15 @@ document.addEventListener("DOMContentLoaded", async () => {
             params.set("in", inputSelect.value);
         if (outputSelect.value !== defaultOutput(inputSelect.value))
             params.set("out", outputSelect.value);
-        if (source.trim())
-            params.set("code", encodeToUrl(source));
+        const code = source.trim() ? encodeToUrl(source) : "";
+        const fits = code.length <= maxCodeLength;
+        if (code && fits)
+            params.set("code", code);
         const hash = params.toString();
+        storeSource(hash, fits ? "" : source);
         try {
             history.replaceState(null, "", hash ? `${location.pathname}#${hash}` : location.pathname);
-        } catch { } // a map file can outgrow what the browser lets a link hold: the code then stays out of the link
+        } catch { } // a browser may refuse updates that come too often: the next one catches up
     }
 
     let compileTimer;
@@ -301,21 +311,40 @@ document.addEventListener("DOMContentLoaded", async () => {
 
 function encodeToUrl(value) {
     const tabbed = value.replace(/    /g, "\x00");
-    const buffer = [];
+    let binary = ""; // built up byte by byte: a big program has more bytes than one call takes arguments
     let charCode;
     let cp1251code;
     for (let i = 0; i < tabbed.length; ++i) {
         if ((charCode = tabbed.charCodeAt(i)) < 128)
-            buffer.push(charCode);
+            binary += String.fromCharCode(charCode);
         else if (cp1251code = cp1251map[tabbed[i]])
-            buffer.push(cp1251code);
+            binary += String.fromCharCode(cp1251code);
         else
-            buffer.push(0x01, (charCode >> 8) & 0xFF, charCode & 0xFF);
+            binary += String.fromCharCode(0x01, (charCode >> 8) & 0xFF, charCode & 0xFF);
     }
-    return btoa(String.fromCharCode(...new Uint8Array(buffer)))
+    return btoa(binary)
         .replace(/\+/g, "-")
         .replace(/\//g, "_")
         .replace(/=+$/, "");
+}
+
+// The code too long for a link, kept by the tab next to the link it belongs to: another link
+// opened in the same tab must not bring it up
+function storeSource(hash, source) {
+    try {
+        sessionStorage.removeItem(sourceKey); // first, so that a text over the quota leaves no stale one
+        if (source)
+            sessionStorage.setItem(sourceKey, hash + "\n" + source);
+    } catch { } // no storage or no room in it: the code lives until the page is closed
+}
+
+function storedSource(hash) {
+    try {
+        const stored = sessionStorage.getItem(sourceKey) ?? "";
+        return stored.startsWith(hash + "\n") ? stored.substring(hash.length + 1) : "";
+    } catch {
+        return "";
+    }
 }
 
 // Monaco is the default; the simple editor is a property of the device, not of the program,
