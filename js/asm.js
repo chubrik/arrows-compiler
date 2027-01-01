@@ -336,15 +336,14 @@ export function createCompiler({
 
         parseNumberValue(token) {
             if (token.value[0] === "0" && token.value.length > 1)
-                if (token.value.length === 2)
-                    return parseIntStrict(token.value.slice(1), 8);
-                else
-                    switch (token.value[1].toLowerCase()) {
-                        case "x":
-                            return parseIntStrict(token.value.slice(2), 16);
-                        case "b":
-                            return parseIntStrict(token.value.slice(2), 2);
-                    }
+                switch (token.value[1].toLowerCase()) {
+                    case "x":
+                        return parseIntStrict(token.value.slice(2), 16);
+                    case "b":
+                        return parseIntStrict(token.value.slice(2), 2);
+                    default:
+                        return parseIntStrict(token.value.slice(1), 8);
+                }
             return parseIntStrict(token.value, 10);
         }
 

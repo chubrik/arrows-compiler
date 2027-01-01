@@ -702,7 +702,7 @@ function parseNumberLiteral(text) {
         return parseInt(match[1], 16);
     if (match = text.match(/^0[bB]([01]+)$/))
         return parseInt(match[1], 2);
-    if (match = text.match(/^0([0-7])$/))
+    if (match = text.match(/^0([0-7]+)$/))
         return parseInt(match[1], 8);
     if (/^[1-9]\d*$|^0$/.test(text))
         return parseInt(text, 10);
